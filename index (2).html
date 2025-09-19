@@ -1,0 +1,456 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+<title>Pac-Man in JS (Mobile + Leaderboard)</title>
+<style>
+  :root {
+    --ui-size: clamp(56px, 14vmin, 84px);
+    --gap: clamp(8px, 2vmin, 16px);
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: #000;
+    color: #ff0;
+    height: 100%;
+    overflow: hidden;
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif;
+    touch-action: none;
+  }
+  #wrap {
+    position: relative;
+    width: 100vw;
+    height: 100vh;
+    display: grid;
+    place-items: center;
+  }
+  #game {
+    background: #000;
+    image-rendering: pixelated;
+    image-rendering: crisp-edges;
+    max-width: 100vw;
+    max-height: 100vh;
+  }
+  #score {
+    position: absolute;
+    top: 10px;
+    left: 10px;
+    font-size: 20px;
+    color: #ff0;
+    text-shadow: 0 0 6px rgba(255,255,0,0.5);
+    user-select: none;
+    -webkit-user-select: none;
+    pointer-events: none;
+  }
+  /* On-screen controls */
+  #controls {
+    position: absolute;
+    bottom: var(--gap);
+    right: var(--gap);
+    display: grid;
+    grid-template-areas:
+      ". up ."
+      "left . right"
+      ". down .";
+    gap: var(--gap);
+    opacity: 0.9;
+  }
+  .btn {
+    width: var(--ui-size);
+    height: var(--ui-size);
+    border-radius: 18px;
+    display: grid;
+    place-items: center;
+    background: rgba(255,255,255,0.06);
+    border: 1px solid rgba(255,255,255,0.18);
+    box-shadow: 0 6px 18px rgba(0,0,0,0.35);
+    backdrop-filter: blur(4px);
+    -webkit-backdrop-filter: blur(4px);
+    color: #fff;
+    font-size: 22px;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .btn:active { transform: translateY(1px) scale(0.98); }
+  #up    { grid-area: up; }
+  #down  { grid-area: down; }
+  #left  { grid-area: left; }
+  #right { grid-area: right; }
+
+  /* Hint and UI */
+  #hint, #lb-toggle {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    color: #9cf;
+    font-size: 14px;
+    opacity: 0.9;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  #lb-toggle {
+    right: auto;
+    left: 120px;
+    background: rgba(255,255,255,0.08);
+    border: 1px solid rgba(255,255,255,0.18);
+    padding: 6px 10px;
+    border-radius: 8px;
+    color: #fff;
+    cursor: pointer;
+    text-shadow: none;
+    font-size: 14px;
+  }
+  #lb-toggle:active { transform: translateY(1px); }
+
+  /* Leaderboard panel */
+  #leaderboard {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    width: min(92vw, 420px);
+    background: rgba(15, 20, 40, 0.88);
+    border: 1px solid rgba(255,255,255,0.2);
+    border-radius: 16px;
+    padding: 16px;
+    color: #fff;
+    display: none;
+    box-shadow: 0 16px 40px rgba(0,0,0,0.5);
+    -webkit-backdrop-filter: blur(8px);
+    backdrop-filter: blur(8px);
+  }
+  #leaderboard.show { display: block; }
+  #leaderboard h2 {
+    margin: 0 0 10px 0;
+    font-size: 20px;
+    color: #ffea00;
+  }
+  #leaderboard table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 14px;
+    color: #e8f0ff;
+  }
+  #leaderboard th, #leaderboard td {
+    text-align: left;
+    padding: 6px 8px;
+    border-bottom: 1px solid rgba(255,255,255,0.1);
+  }
+  #leaderboard tfoot td {
+    border: none;
+    padding-top: 10px;
+  }
+  #leaderboard .row-num {
+    width: 2em;
+    text-align: right;
+    color: #9bbcff;
+  }
+  #leaderboard .btn-row {
+    display: flex;
+    gap: 8px;
+    justify-content: flex-end;
+  }
+  .pill {
+    background: rgba(255,255,255,0.08);
+    border: 1px solid rgba(255,255,255,0.18);
+    padding: 6px 10px;
+    border-radius: 999px;
+    color: #fff;
+    cursor: pointer;
+    font-size: 13px;
+  }
+  .pill:active { transform: translateY(1px); }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="game" width="448" height="496"></canvas>
+  <div id="score">Score: 0</div>
+  <div id="hint">Use arrows or touch</div>
+  <button id="lb-toggle" title="Show leaderboard">🏆 Scores</button>
+
+  <div id="controls" aria-label="On-screen controls">
+    <div class="btn" id="up"    role="button" aria-label="Up">▲</div>
+    <div class="btn" id="left"  role="button" aria-label="Left">◀</div>
+    <div class="btn" id="right" role="button" aria-label="Right">▶</div>
+    <div class="btn" id="down"  role="button" aria-label="Down">▼</div>
+  </div>
+
+  <!-- Leaderboard Modal -->
+  <section id="leaderboard" aria-modal="true" role="dialog" aria-label="Leaderboard">
+    <h2>Leaderboard</h2>
+    <table>
+      <thead>
+        <tr><th class="row-num">#</th><th>Name</th><th>Score</th><th>Date</th></tr>
+      </thead>
+      <tbody id="lb-body"></tbody>
+      <tfoot>
+        <tr>
+          <td colspan="4" class="btn-row">
+            <button class="pill" id="lb-close">Close</button>
+            <button class="pill" id="lb-clear">Clear</button>
+          </td>
+        </tr>
+      </tfoot>
+    </table>
+  </section>
+</div>
+
+<script>
+// --- Basic Pac-Man in JS (mobile-friendly) with Leaderboard ---
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d", { alpha: false });
+const scoreEl = document.getElementById("score");
+const lbToggle = document.getElementById("lb-toggle");
+const lbPanel = document.getElementById("leaderboard");
+const lbBody = document.getElementById("lb-body");
+const lbClose = document.getElementById("lb-close");
+const lbClear = document.getElementById("lb-clear");
+
+const TILE = 16;
+const ROWS = 31;
+const COLS = 28;
+let score = 0;
+
+// ---- Leaderboard (localStorage) ----
+const LB_KEY = "pacman_leaderboard_v1";
+function getLB() {
+  try {
+    const raw = localStorage.getItem(LB_KEY);
+    return raw ? JSON.parse(raw) : [];
+  } catch { return []; }
+}
+function setLB(list) {
+  try { localStorage.setItem(LB_KEY, JSON.stringify(list)); } catch {}
+}
+function addScore(name, score) {
+  const entry = { name: String(name || "Player").slice(0, 20), score: Number(score)|0, ts: Date.now() };
+  const list = getLB().concat(entry).sort((a,b)=>b.score - a.score).slice(0, 10);
+  setLB(list);
+  renderLB();
+}
+function renderLB() {
+  const list = getLB();
+  lbBody.innerHTML = list.map((e,i)=>{
+    const d = new Date(e.ts);
+    const ds = d.toLocaleDateString() + " " + d.toLocaleTimeString();
+    return `<tr>
+      <td class="row-num">${i+1}</td>
+      <td>${escapeHtml(e.name)}</td>
+      <td>${e.score}</td>
+      <td>${ds}</td>
+    </tr>`;
+  }).join("") || `<tr><td colspan="4" style="text-align:center;color:#9bbcff;">No scores yet</td></tr>`;
+}
+function escapeHtml(s){
+  return s.replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+}
+lbToggle.addEventListener("click", ()=>{ renderLB(); lbPanel.classList.add("show"); });
+lbClose.addEventListener("click", ()=> lbPanel.classList.remove("show"));
+lbClear.addEventListener("click", ()=>{
+  if (confirm("Clear all scores?")) { setLB([]); renderLB(); }
+});
+renderLB();
+
+// ---- Map and Entities ----
+// 0 dot, 1 wall, 2 empty
+const rawMap = [
+"1111111111111111111111111111",
+"1000000000110000000000000001",
+"1011111110110111111111111101",
+"1020000010110100000001000101",
+"1011111110110111111111010101",
+"1000000000000000000000000001",
+"1111111110111111111111111101",
+"1000000000001000000000000001",
+"1011111111111011111111111101",
+"1000000000110000000000000001",
+"1111111110111111111111111101",
+"1000000000000000000000000001",
+"1011111111111011111111111101",
+"1020000000001000000000000001",
+"1011111110111111111111111101",
+"1000000000000000000000000001",
+"1111111111111111111111111111"
+];
+const map = rawMap.map(r => r.split("").map(Number));
+while (map.length < ROWS) map.splice(map.length-1, 0, [...map[map.length-2]]);
+
+let pacman = { x: 14, y: 23, dx: 0, dy: 0, mouth: 0, mouthDir: 1 };
+let ghosts = [
+  { x: 13, y: 11, dx: 1, dy: 0, color: "#f33" },
+  { x: 14, y: 11, dx:-1, dy: 0, color: "#f7a" },
+  { x: 13, y: 13, dx: 0, dy: 1, color: "#0ff" },
+  { x: 14, y: 13, dx: 0, dy:-1, color: "#f90" },
+];
+
+// ---- Input ----
+document.addEventListener("keydown", e => {
+  if (["ArrowUp","ArrowDown","ArrowLeft","ArrowRight","w","a","s","d"].includes(e.key)) e.preventDefault();
+  if (e.key === "ArrowUp"   || e.key === "w") wantDir(0,-1);
+  if (e.key === "ArrowDown" || e.key === "s") wantDir(0, 1);
+  if (e.key === "ArrowLeft" || e.key === "a") wantDir(-1,0);
+  if (e.key === "ArrowRight"|| e.key === "d") wantDir(1, 0);
+});
+const btn = id => document.getElementById(id);
+const bindTouch = (el, dx, dy) => {
+  const handler = (ev) => { ev.preventDefault(); wantDir(dx, dy); };
+  ["touchstart","touchend","mousedown","mouseup"].forEach(t => el.addEventListener(t, handler, { passive: false }));
+};
+bindTouch(btn("up"), 0, -1);
+bindTouch(btn("down"), 0, 1);
+bindTouch(btn("left"), -1, 0);
+bindTouch(btn("right"), 1, 0);
+
+function wantDir(dx, dy) {
+  const nx = pacman.x + dx;
+  const ny = pacman.y + dy;
+  if (isFloor(nx, ny)) { pacman.dx = dx; pacman.dy = dy; }
+}
+
+// ---- Helpers ----
+function isWall(x, y) {
+  if (y < 0 || y >= map.length || x < 0 || x >= map[0].length) return true;
+  return map[y][x] === 1;
+}
+function isFloor(x, y) { return !isWall(x, y); }
+
+// ---- Canvas fit ----
+function fitCanvas() {
+  const w = COLS * TILE;
+  const h = ROWS * TILE;
+  const scale = Math.min(window.innerWidth / w, window.innerHeight / h);
+  const displayW = Math.floor(w * scale);
+  const displayH = Math.floor(h * scale);
+  canvas.style.width = displayW + "px";
+  canvas.style.height = displayH + "px";
+}
+window.addEventListener("resize", fitCanvas);
+fitCanvas();
+
+// ---- Game loop ----
+let lastTime = 0;
+const stepMs = 140;
+function loop(ts) {
+  if (ts - lastTime >= stepMs) { update(); lastTime = ts; }
+  draw();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+// ---- Update ----
+function update() {
+  const nx = pacman.x + pacman.dx;
+  const ny = pacman.y + pacman.dy;
+  if (isFloor(nx, ny)) {
+    pacman.x = nx; pacman.y = ny;
+    if (map[pacman.y][pacman.x] === 0) {
+      map[pacman.y][pacman.x] = 2;
+      score += 10;
+      scoreEl.textContent = "Score: " + score;
+      // Win condition: if no dots left
+      if (!hasDots()) youWin();
+    }
+  }
+
+  pacman.mouth += 0.15 * pacman.mouthDir;
+  if (pacman.mouth > 1) { pacman.mouth = 1; pacman.mouthDir = -1; }
+  if (pacman.mouth < 0) { pacman.mouth = 0; pacman.mouthDir = 1; }
+
+  for (const g of ghosts) {
+    const gx = g.x + g.dx, gy = g.y + g.dy;
+    if (isWall(gx, gy)) {
+      const dirs = [[1,0],[-1,0],[0,1],[0,-1]].sort((a,b)=>{
+        const da = Math.hypot((g.x + a[0]) - pacman.x, (g.y + a[1]) - pacman.y);
+        const db = Math.hypot((g.x + b[0]) - pacman.x, (g.y + b[1]) - pacman.y);
+        return da - db;
+      });
+      for (const [dx, dy] of dirs) {
+        if (!isWall(g.x + dx, g.y + dy)) { g.dx = dx; g.dy = dy; break; }
+      }
+    } else { g.x = gx; g.y = gy; }
+    if (g.x === pacman.x && g.y === pacman.y) return gameOver();
+  }
+}
+function hasDots(){
+  for (let y=0;y<map.length;y++) for (let x=0;x<map[y].length;x++) if (map[y][x]===0) return true;
+  return false;
+}
+
+// ---- Draw ----
+function draw() {
+  ctx.fillStyle = "#000"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  for (let y = 0; y < map.length; y++) {
+    for (let x = 0; x < map[y].length; x++) {
+      const cell = map[y][x];
+      if (cell === 1) {
+        ctx.fillStyle = "#1133ff";
+        ctx.fillRect(x*TILE, y*TILE, TILE, TILE);
+      } else if (cell === 0) {
+        ctx.fillStyle = "#fff";
+        ctx.beginPath();
+        ctx.arc(x*TILE + TILE/2, y*TILE + TILE/2, 2, 0, Math.PI*2);
+        ctx.fill();
+      }
+    }
+  }
+
+  const px = pacman.x*TILE + TILE/2;
+  const py = pacman.y*TILE + TILE/2;
+  const r = TILE/2 - 2;
+  const angleMap = {"1,0":0,"-1,0":Math.PI,"0,1":Math.PI/2,"0,-1":-Math.PI/2};
+  const key = `${pacman.dx},${pacman.dy}`;
+  const facing = angleMap[key] ?? 0;
+  const open = pacman.mouth * 0.8;
+  ctx.fillStyle = "#ff0";
+  ctx.beginPath();
+  ctx.moveTo(px, py);
+  ctx.arc(px, py, r, facing + open, facing - open, true);
+  ctx.closePath();
+  ctx.fill();
+
+  for (const g of ghosts) {
+    const gx = g.x*TILE + TILE/2;
+    const gy = g.y*TILE + TILE/2;
+    const gr = TILE/2 - 2;
+    ctx.fillStyle = g.color;
+    ctx.beginPath();
+    ctx.arc(gx, gy, gr, Math.PI, 0);
+    ctx.lineTo(gx + gr, gy + gr);
+    ctx.lineTo(gx + gr*0.3, gy + gr*0.6);
+    ctx.lineTo(gx, gy + gr);
+    ctx.lineTo(gx - gr*0.3, gy + gr*0.6);
+    ctx.lineTo(gx - gr, gy + gr);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = "#fff";
+    ctx.beginPath(); ctx.arc(gx - 3, gy - 2, 2, 0, Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.arc(gx + 3, gy - 2, 2, 0, Math.PI*2); ctx.fill();
+    ctx.fillStyle = "#00f";
+    ctx.beginPath(); ctx.arc(gx - 3, gy - 2, 1, 0, Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.arc(gx + 3, gy - 2, 1, 0, Math.PI*2); ctx.fill();
+  }
+}
+
+// ---- End states ----
+function gameOver() {
+  setTimeout(() => {
+    const name = prompt("Game Over! Enter your name for the leaderboard:", "Player");
+    if (name !== null) addScore(name, score);
+    location.reload();
+  }, 50);
+}
+function youWin() {
+  setTimeout(() => {
+    const name = prompt("You win! Enter your name for the leaderboard:", "Player");
+    if (name !== null) addScore(name, score);
+    location.reload();
+  }, 50);
+}
+</script>
+</body>
+</html>
